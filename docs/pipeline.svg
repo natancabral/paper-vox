@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 520" width="960" height="520" role="img" aria-label="PaperVox pipeline">
+
+<rect width="960" height="520" rx="18" fill="#ffffff"/>
+<g font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif">
+<text x="30" y="34" font-size="13" font-weight="700" fill="#64748b" letter-spacing="1.2">THE PATH OF A DOCUMENT</text>
+<rect x="30" y="52" width="205" height="120" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="46" y="80" font-size="15" font-weight="700" fill="#0f172a">PDF</text>
+<text x="46" y="104" font-size="12.5" fill="#334155">your paper or book</text>
+<text x="46" y="124" font-size="12.5" fill="#334155">in the pdf/ folder</text>
+<text x="46" y="144" font-size="12.5" fill="#334155">(English text layer)</text>
+<rect x="270" y="52" width="205" height="120" rx="14" fill="#eef2ff" stroke="#4f46e5" stroke-width="1.5"/>
+<text x="286" y="80" font-size="15" font-weight="700" fill="#3730a3">1 · Read &amp; understand</text>
+<text x="286" y="104" font-size="12.5" fill="#334155">PyMuPDF</text>
+<text x="286" y="124" font-size="12.5" fill="#334155">text blocks, fonts, colors</text>
+<text x="286" y="144" font-size="12.5" fill="#334155">paragraphs, tables, bullets</text>
+<text x="286" y="164" font-size="12.5" fill="#334155">links, pictures, bookmarks</text>
+<rect x="510" y="52" width="205" height="120" rx="14" fill="#eef2ff" stroke="#4f46e5" stroke-width="1.5"/>
+<text x="526" y="80" font-size="15" font-weight="700" fill="#3730a3">2 · Translate</text>
+<text x="526" y="104" font-size="12.5" fill="#334155">OPUS-MT (Marian), local</text>
+<text x="526" y="124" font-size="12.5" fill="#334155">or Ollama / Claude</text>
+<text x="526" y="144" font-size="12.5" fill="#334155">sentence by sentence</text>
+<text x="526" y="164" font-size="12.5" fill="#334155">URLs and code kept intact</text>
+<rect x="750" y="52" width="205" height="120" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="766" y="80" font-size="15" font-weight="700" fill="#0f172a">Cache</text>
+<text x="766" y="104" font-size="12.5" fill="#334155">JSON per file + language</text>
+<text x="766" y="124" font-size="12.5" fill="#334155">interrupted? it resumes</text>
+<text x="766" y="144" font-size="12.5" fill="#334155">re-runs are instant</text>
+<rect x="30" y="300" width="205" height="168" rx="14" fill="#f0fdfa" stroke="#0d9488" stroke-width="1.5"/>
+<text x="46" y="328" font-size="15" font-weight="700" fill="#115e59">Summary</text>
+<text x="46" y="352" font-size="12.5" fill="#334155">chat model (Ollama/Claude)</text>
+<text x="46" y="372" font-size="12.5" fill="#334155">chapter by chapter</text>
+<text x="46" y="392" font-size="12.5" fill="#334155">map-reduce, then overview</text>
+<text x="46" y="412" font-size="12.5" fill="#334155"></text>
+<text x="46" y="432" font-size="12.5" fill="#334155">→ PDF or Markdown</text>
+<rect x="270" y="300" width="205" height="168" rx="14" fill="#f0fdfa" stroke="#0d9488" stroke-width="1.5"/>
+<text x="286" y="328" font-size="15" font-weight="700" fill="#115e59">PDF, same layout</text>
+<text x="286" y="352" font-size="12.5" fill="#334155">erase old text, keep images</text>
+<text x="286" y="372" font-size="12.5" fill="#334155">layout engine + Liberation</text>
+<text x="286" y="392" font-size="12.5" fill="#334155">font size untouched</text>
+<text x="286" y="412" font-size="12.5" fill="#334155">links, bullets, bookmarks</text>
+<text x="286" y="432" font-size="12.5" fill="#334155">→ translated PDF</text>
+<rect x="510" y="300" width="205" height="168" rx="14" fill="#f0fdfa" stroke="#0d9488" stroke-width="1.5"/>
+<text x="526" y="328" font-size="15" font-weight="700" fill="#115e59">Study edition · Markdown</text>
+<text x="526" y="352" font-size="12.5" fill="#334155">original + [lang] below it</text>
+<text x="526" y="372" font-size="12.5" fill="#334155">headings, lists, pictures</text>
+<text x="526" y="392" font-size="12.5" fill="#334155">cover kept as it is</text>
+<text x="526" y="412" font-size="12.5" fill="#334155"></text>
+<text x="526" y="432" font-size="12.5" fill="#334155">→ flowing PDF or .md</text>
+<rect x="750" y="300" width="205" height="168" rx="14" fill="#f0fdfa" stroke="#0d9488" stroke-width="1.5"/>
+<text x="766" y="328" font-size="15" font-weight="700" fill="#115e59">Audio</text>
+<text x="766" y="352" font-size="12.5" fill="#334155">Piper or Kokoro (ONNX)</text>
+<text x="766" y="372" font-size="12.5" fill="#334155">sentence by sentence</text>
+<text x="766" y="392" font-size="12.5" fill="#334155">lameenc + mutagen</text>
+<text x="766" y="412" font-size="12.5" fill="#334155"></text>
+<text x="766" y="432" font-size="12.5" fill="#334155">→ one MP3 per chapter</text>
+<path d="M235 112 H260" stroke="#4f46e5" stroke-width="2" fill="none"/>
+<path d="M475 112 H500" stroke="#4f46e5" stroke-width="2" fill="none"/>
+<path d="M715 112 H740" stroke="#4f46e5" stroke-width="2" fill="none"/>
+<path d="M612 172 V206 H372 V296" stroke="#4f46e5" stroke-width="2" fill="none"/>
+<path d="M612 172 V206 H612 V296" stroke="#4f46e5" stroke-width="2" fill="none"/>
+<path d="M612 172 V206 H852 V296" stroke="#4f46e5" stroke-width="2" fill="none"/>
+<path d="M332 172 V242 H132 V296" stroke="#0d9488" stroke-width="2" stroke-dasharray="6 5" fill="none"/>
+<line x1="30" y1="490" x2="62" y2="490" stroke="#4f46e5" stroke-width="2.5"/><text x="70" y="494" font-size="12.5" fill="#475569">uses the translated text</text><line x1="262" y1="490" x2="294" y2="490" stroke="#0d9488" stroke-width="2.5" stroke-dasharray="6 5"/><text x="302" y="494" font-size="12.5" fill="#475569">uses the original English text (summary; audio can also read the original)</text>
+<polygon points="265,112 256,107 256,117" fill="#4f46e5"/>
+<polygon points="505,112 496,107 496,117" fill="#4f46e5"/>
+<polygon points="745,112 736,107 736,117" fill="#4f46e5"/>
+<polygon points="372,301 367,292 377,292" fill="#4f46e5"/>
+<polygon points="612,301 607,292 617,292" fill="#4f46e5"/>
+<polygon points="852,301 847,292 857,292" fill="#4f46e5"/>
+<polygon points="132,301 127,292 137,292" fill="#0d9488"/>
+</g></svg>

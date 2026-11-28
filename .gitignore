@@ -1,0 +1,19 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+output/*
+!output/.gitkeep
+pdf/*
+!pdf/.gitkeep
+
+# never commit PDFs (inputs are usually copyrighted papers/books; outputs derive from them)
+*.pdf
+*.PDF
+*.mp3
+*.m4b
+
+# sample PDFs written by the author, safe to publish
+!docs/examples/*.pdf
+
+.cache/
