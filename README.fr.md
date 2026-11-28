@@ -114,9 +114,9 @@ Le parcours détaillé, avec les bibliothèques de chaque étape, se trouve dans
 
 ## Le menu
 
-`start` demande, avant toute chose : la ou les **langues**, **ce qu'il faut générer** (PDF avec la même mise en page, PDF à police
-réduite, édition d'étude, Markdown, résumé, audio seul), **PDF, Markdown ou e-book (EPUB)**, s'il faut **lire à voix haute** (Piper, Kokoro ou pas d'audio)
-et ce que la voix lit, et les **pages**. Ce que vous indiquez en ligne de commande n'est pas redemandé ; `-y` saute toutes les questions.
+`start` demande, avant toute chose : la ou les **langues**, **ce qu'il faut générer** (traduction, traduction à police
+réduite, édition d'étude, résumé, audio), le **format de sortie** (**PDF, Markdown ou EPUB**, pour chacun sauf l'audio), s'il faut lire les pages scannées avec l'**OCR**
+et les **pages**. L'audio est une étape à part : choisissez **Audio** dans le menu (il réutilise la traduction enregistrée). Ce que vous indiquez en ligne de commande n'est pas redemandé ; `-y` saute toutes les questions.
 
 <p align="center"><img src="docs/screenshots/terminal.png" alt="Le terminal demande ce que vous voulez, puis travaille" width="760"><br><sub>Le terminal demande ce que vous voulez, puis travaille</sub></p>
 

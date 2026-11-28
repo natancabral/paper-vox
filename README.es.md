@@ -114,9 +114,9 @@ El camino detallado, con las bibliotecas de cada paso, está en [Por dentro](#po
 
 ## El menú
 
-`start` pregunta, antes de hacer nada: el/los **idioma(s)**, **qué generar** (PDF con el mismo diseño, PDF con letra más pequeña,
-edición de estudio, Markdown, resumen, solo audio), **PDF, Markdown o e-book (EPUB)**, si debe **leerlo en voz alta** (Piper, Kokoro o sin audio) y qué
-lee la voz, y las **páginas**. Lo que indiques en la línea de comandos no se vuelve a preguntar; `-y` omite todas las preguntas.
+`start` pregunta, antes de hacer nada: el/los **idioma(s)**, **qué generar** (traducción, traducción con letra más pequeña,
+edición de estudio, resumen, audio), el **formato de salida** (**PDF, Markdown o EPUB**, para cualquiera salvo el audio), si debe leer páginas escaneadas con **OCR**
+y las **páginas**. El audio es un paso aparte: elige **Audio** en el menú (reutiliza la traducción guardada). Lo que indiques en la línea de comandos no se vuelve a preguntar; `-y` omite todas las preguntas.
 
 <p align="center"><img src="docs/screenshots/terminal.png" alt="La terminal pregunta qué quieres y luego trabaja" width="760"><br><sub>La terminal pregunta qué quieres y luego trabaja</sub></p>
 

@@ -39,6 +39,7 @@ def split_sentences(text: str) -> list[str]:
 class Backend:
     name = "base"
     supports_chat = False
+    batchable = False  # True: translating many pages in one call is faster than page by page (local model)
 
     def translate(self, texts: list[str], context: str = "") -> list[str]:
         raise NotImplementedError
@@ -82,7 +83,18 @@ class MarianBackend(Backend):
             _LOADED[name] = (MarianTokenizer.from_pretrained(name), m, self.device)
             print(f"Marian ({name}) running on {self.device}")
         self.tok, self.model, self.device = _LOADED[name]  # the device the model really ended up on
-        self.batch_size = max(batch_size, 32) if self.device == "cuda" else batch_size
+        self.batch_size = self._pick_batch(batch_size)
+
+    batchable = True
+
+    def _pick_batch(self, base: int) -> int:
+        """Sentences per batch. Measured on a 6 GB laptop GPU: 16 is the fastest; 64 is ~40% slower and 128 ~80% slower
+        (beam search saturates the card, and long batches add padding). A bigger card may like more: PAPERVOX_BATCH=N.
+        _run halves the batch by itself if the GPU runs out of memory."""
+        try:
+            return max(1, int(os.environ.get("PAPERVOX_BATCH", "")))
+        except ValueError:
+            return base
 
     @staticmethod
     def _clean(src: str, tr: str) -> str:
@@ -93,16 +105,25 @@ class MarianBackend(Backend):
     def _run(self, sents: list[str]) -> list[str]:
         out = [""] * len(sents)
         order = sorted(range(len(sents)), key=lambda i: len(sents[i]))
-        for i in range(0, len(order), self.batch_size):
+        i = 0
+        while i < len(order):
             idx = order[i : i + self.batch_size]
-            enc = self.tok(
-                [f"{self.prefix} {sents[j]}".strip() for j in idx],
-                return_tensors="pt", padding=True, truncation=True, max_length=512,
-            ).to(self.device)
-            with self.torch.inference_mode():
-                gen = self.model.generate(**enc, num_beams=4, max_new_tokens=512, max_length=None)
+            try:
+                enc = self.tok(
+                    [f"{self.prefix} {sents[j]}".strip() for j in idx],
+                    return_tensors="pt", padding=True, truncation=True, max_length=512,
+                ).to(self.device)
+                with self.torch.inference_mode():
+                    gen = self.model.generate(**enc, num_beams=4, max_new_tokens=512, max_length=None)
+            except self.torch.cuda.OutOfMemoryError:
+                if self.device != "cuda" or self.batch_size <= 1:
+                    raise
+                self.torch.cuda.empty_cache()
+                self.batch_size = max(1, self.batch_size // 2)  # not enough memory: smaller batches from now on
+                continue
             for j, t in zip(idx, self.tok.batch_decode(gen, skip_special_tokens=True)):
                 out[j] = self._clean(sents[j], t)
+            i += len(idx)
         return out
 
     def translate(self, texts, context=""):

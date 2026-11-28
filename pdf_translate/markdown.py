@@ -6,6 +6,7 @@ import re
 from collections import Counter
 
 from .extract import LIST_RE, Block, fitz
+from .tables import md_table
 
 SENTENCE_END = re.compile(r"[.!?:;”\")\]]$")
 BULLET_STRIP = re.compile(r"^([•▪●■◦*\-–—]|\(?[a-z][.)])\s+")
@@ -118,6 +119,8 @@ def assemble(pages: list[list[dict]], tag: str = "") -> str:
             lines.append("```\n" + e["text"] + "\n```")
         elif k == "img":
             lines.append(f"![]({e['text']})")
+        elif k == "table":
+            lines.append(md_table(e["rows"]))  # tables keep their original text
         else:
             lines.append(e["text"])
         prev_kind = k
@@ -139,6 +142,19 @@ def _inline(t: str) -> str:
 
 def md_to_html(md: str) -> str:
     out, para, ul, ol = [], [], False, False
+    tbl: list[list[str]] = []  # rows of the Markdown table being read; None marks the |---| separator
+
+    def flush_table():
+        if not tbl:
+            return
+        rows = [r for r in tbl if r is not None]
+        header = len(tbl) > 1 and tbl[1] is None
+        cell = lambda c, tag: "<" + tag + ">" + _inline(c.replace("\\|", "|")) + "</" + tag + ">"
+        out.append("<table>")
+        for i, r in enumerate(rows):
+            out.append("<tr>" + "".join(cell(c, "th" if header and i == 0 else "td") for c in r) + "</tr>")
+        out.append("</table>")
+        tbl.clear()
 
     def close():
         nonlocal ul, ol
@@ -152,6 +168,12 @@ def md_to_html(md: str) -> str:
 
     for raw in md.splitlines():
         line = raw.rstrip()
+        if re.match(r"^\s*\|.*\|\s*$", line):
+            close()
+            cells = [c.strip() for c in re.split(r"(?<!\\)\|", line.strip()[1:-1])]
+            tbl.append(None if all(re.fullmatch(r":?-{3,}:?", c) for c in cells) else cells)
+            continue
+        flush_table()
         q = re.match(r"^>\s?(.*)", line)
         im = re.match(r"^!\[[^\]]*\]\((.+?)\)\s*$", line.strip())
         m = re.match(r"^(#{1,6})\s+(.*)", line)
@@ -180,13 +202,16 @@ def md_to_html(md: str) -> str:
             if ul or ol: close()
             para.append(line.strip())
     close()
+    flush_table()
     return "\n".join(out)
 
 
 def md_to_pdf(md: str, path, base_dir=None) -> None:
     css = ("body{font-family:serif;font-size:11pt;line-height:1.35} h1{font-size:20pt} h2{font-size:15pt;margin-top:14pt}"
            " h3{font-size:12.5pt;margin-top:10pt} p{margin:4pt 0} li{margin:2pt 0} a{color:#1a4fa0}"
-           " blockquote{color:#333333;margin:1pt 0 8pt 0;padding-left:8pt;border-left:2pt solid #b0b0b0}")
+           " blockquote{color:#333333;margin:1pt 0 8pt 0;padding-left:8pt;border-left:2pt solid #b0b0b0}"
+           " table{border-collapse:collapse;margin:6pt 0} th,td{border:0.5pt solid #999999;padding:2pt 4pt;font-size:9.5pt}"
+           " th{background-color:#eef0f5}")
     archive = fitz.Archive(str(base_dir)) if base_dir else None
     story = fitz.Story(html=md_to_html(md), user_css=css, archive=archive)
     writer = fitz.DocumentWriter(str(path))

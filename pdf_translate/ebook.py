@@ -17,6 +17,9 @@ h2{font-size:1.3em;margin:1em 0 .5em} h3{font-size:1.1em} h4{font-size:1em}
 p{margin:.5em 0;text-align:justify} a{color:#1a4fa0}
 blockquote{color:#333333;margin:.1em 0 .9em 0;padding-left:.7em;border-left:3px solid #b0b0b0}
 img{max-width:100%;height:auto;display:block;margin:.8em auto}
+table{border-collapse:collapse;width:100%;margin:.8em 0;font-size:.85em}
+th,td{border:1px solid #999999;padding:.25em .4em;text-align:left;vertical-align:top;word-wrap:break-word}
+th{background-color:#eef0f5}
 """
 
 def _language(target: str) -> str:

@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -22,6 +23,7 @@ from .links import assign_owners, collect_links, linkify, relocate, underline_re
 from .markdown import add_banner, banner_text, is_cover, assemble, body_size, heading_levels, image_elements, md_to_pdf, merge_images, page_elements
 from .render import render_page
 from .summarize import split_chapters, summarize
+from .tables import find_page_tables, inside
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -85,24 +87,67 @@ def page_blocks(page, links, ocr, ocr_pages):
     return blocks, obstacles, None
 
 
+def load_cache(path: Path) -> dict:
+    """The saved translations; an unreadable file (e.g. a run stopped while saving) is ignored, never fatal."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_cache(path: Path, data: dict) -> None:
+    """Saves the cache safely, also when several terminals translate the same document at once:
+    - what other runs saved meanwhile is merged in first (and kept in `data`), so nobody erases anybody's work;
+    - each process writes its own temporary file, then renames it: Ctrl+C never leaves a half-written cache."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    for k, v in load_cache(path).items():
+        data.setdefault(k, v)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    for attempt in range(5):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:  # Windows: another process is reading the file right now
+            time.sleep(0.1 * (attempt + 1))
+    tmp.unlink(missing_ok=True)  # the cache is only a speed-up: never stop the translation for it
+
+
+PREFETCH_CHUNK = 1500  # sentences per call: big enough to fill the GPU batches, small enough to save progress often
+
+
 def make_translator(doc, backend, cache_file: Path, use_cache: bool):
-    """Returns translate_cached(texts); translations are saved to disk so a re-run resumes where it stopped."""
-    cache: dict[str, str] = {}
-    if use_cache and cache_file.exists():
-        cache = json.loads(cache_file.read_text(encoding="utf-8"))
+    """Returns translate_cached(texts); translations are saved to disk so a re-run resumes where it stopped.
+    translate_cached.prefetch(texts) translates everything that is missing in a few large batches (local model only)."""
+    cache: dict[str, str] = load_cache(cache_file) if use_cache else {}
     key = lambda t: hashlib.sha1(t.encode()).hexdigest()
     first = doc[0].get_text()[:1500].strip()  # start of the paper: gives the translator context
+
+    def segments_of(texts) -> list[str]:
+        parts = {t: split_urls(t) for t in dict.fromkeys(texts)}
+        return [seg for ps in parts.values() for seg, is_url in ps if not is_url and re.search(r"[^\W\d_]{2,}", seg)]
+
+    def prefetch(texts) -> None:
+        if not getattr(backend, "batchable", False):
+            return
+        missing = [s for s in dict.fromkeys(segments_of(texts)) if key(s) not in cache]
+        if not missing:
+            return
+        for i in tqdm(range(0, len(missing), PREFETCH_CHUNK), desc="Translating", unit="batch"):
+            chunk = missing[i : i + PREFETCH_CHUNK]
+            for sg, tr in zip(chunk, backend.translate([m.strip() for m in chunk], first)):
+                cache[key(sg)] = tr
+            save_cache(cache_file, cache)
 
     def translate_cached(texts: list[str]) -> list[str]:
         """Translates texts; URLs/e-mails/DOIs stay untouched (models tend to mangle them)."""
         parts = {t: split_urls(t) for t in dict.fromkeys(texts)}
-        segs = [seg for ps in parts.values() for seg, is_url in ps if not is_url and re.search(r"[^\W\d_]{2,}", seg)]
-        missing = [s for s in dict.fromkeys(segs) if key(s) not in cache]
+        missing = [s for s in dict.fromkeys(segments_of(texts)) if key(s) not in cache]
         if missing:
             for sg, tr in zip(missing, backend.translate([m.strip() for m in missing], first)):
                 cache[key(sg)] = tr
-            cache_file.parent.mkdir(parents=True, exist_ok=True)
-            cache_file.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
+            save_cache(cache_file, cache)
 
         def render(t: str) -> str:
             out = []
@@ -119,6 +164,7 @@ def make_translator(doc, backend, cache_file: Path, use_cache: bool):
 
         return [render(t) for t in texts]
 
+    translate_cached.prefetch = prefetch
     return translate_cached
 
 
@@ -127,14 +173,13 @@ class CachedChat:
 
     def __init__(self, backend, cache_file: Path, use_cache: bool):
         self.backend, self.file = backend, cache_file.with_suffix(".summary.json")
-        self.cache = json.loads(self.file.read_text(encoding="utf-8")) if use_cache and self.file.exists() else {}
+        self.cache = load_cache(self.file) if use_cache else {}
 
     def complete(self, system: str, user: str) -> str:
         k = hashlib.sha1((system + "\x00" + user).encode()).hexdigest()
         if k not in self.cache:
             self.cache[k] = self.backend.complete(system, user)
-            self.file.parent.mkdir(parents=True, exist_ok=True)
-            self.file.write_text(json.dumps(self.cache, ensure_ascii=False), encoding="utf-8")
+            save_cache(self.file, self.cache)
         return self.cache[k]
 
     def translate(self, texts, context=""):
@@ -151,12 +196,24 @@ def translate_pdf(src: Path, dst: Path, backend, pages_spec: str | None, use_cac
     ocr_pages = set(pages_to_ocr(doc, pages)) if ocr is not None else set()
     skipped = [p + 1 for p in pages if ocr is None and p not in ocr_pages and is_image_only(doc[p])]
     toc = doc.get_toc(simple=True)  # bookmarks (e.g. "Preface", chapter titles)
+    def read_page(pno):
+        links = [] if pno in ocr_pages else collect_links(doc[pno])
+        blocks, obstacles, erase = page_blocks(doc[pno], links, ocr, ocr_pages)
+        assign_owners(links, blocks)
+        return links, blocks, obstacles, erase
+
+    prepared = {}
+    if getattr(backend, "batchable", False):  # local model: translate the whole selection in large batches first
+        todo = []
+        for pno in tqdm(pages, desc="Reading", unit="page"):
+            prepared[pno] = read_page(pno)
+            links, blocks, _, _ = prepared[pno]
+            todo += [b.text for b in blocks if b.translate] + [lk.anchor for lk in links if lk.owner is not None]
+        translate_cached.prefetch(todo)
+
     for pno in tqdm(pages, desc=src.name, unit="page"):
         page = doc[pno]
-        scanned = pno in ocr_pages
-        links = [] if scanned else collect_links(page)
-        blocks, obstacles, erase = page_blocks(page, links, ocr, ocr_pages)
-        assign_owners(links, blocks)
+        links, blocks, obstacles, erase = prepared.pop(pno, None) or read_page(pno)
         texts = [b.text for b in blocks if b.translate]
         mine = [(i, lk) for i, lk in enumerate(links) if lk.owner is not None]
         anchors = dict(zip((i for i, _ in mine), translate_cached([lk.anchor for _, lk in mine]))) if mine else {}
@@ -205,11 +262,13 @@ def translate_pdf(src: Path, dst: Path, backend, pages_spec: str | None, use_cac
 
 
 def collect_elements(doc, pages: list[int], translate_cached, learn: bool, summary: bool, images=None,
-                     label: str = "Building text", ocr=None) -> dict:
-    """{page index: [elements]}: headings, paragraphs, list items, code and pictures in reading order.
-    learn=True keeps each original paragraph and adds its translation ('tr'). images=(folder, relative name) saves pictures."""
+                     label: str = "Building text", ocr=None, tables: bool = False) -> dict:
+    """{page index: [elements]}: headings, paragraphs, list items, code, tables and pictures in reading order.
+    learn=True keeps each original paragraph and adds its translation ('tr'). images=(folder, relative name) saves pictures.
+    tables=True builds real tables (kept in the original language) instead of one paragraph per cell."""
     ocr_pages = set(pages_to_ocr(doc, pages)) if ocr is not None else set()
     data = {}
+    page_tables: dict[int, list] = {}
     for pno in tqdm(pages, desc="Reading", unit="page"):
         page = doc[pno]
         links = [] if pno in ocr_pages else collect_links(page)
@@ -218,6 +277,11 @@ def collect_elements(doc, pages: list[int], translate_cached, learn: bool, summa
         for b in blocks:
             if b.mono:
                 b.translate = False  # code is never translated
+        if tables and pno not in ocr_pages:
+            found = find_page_tables(page)
+            if found:
+                page_tables[pno] = found
+                blocks = [b for b in blocks if not any(inside(b.bbox, tb.rect) for tb in found)]  # the table takes their place
         data[pno] = (page, blocks, links)
     all_blocks = [blocks for _, blocks, _ in data.values()]
     body = body_size(all_blocks)
@@ -229,6 +293,16 @@ def collect_elements(doc, pages: list[int], translate_cached, learn: bool, summa
         front_end = min(toc_pages)
     counter = [0]
     elems: dict[int, list[dict]] = {}
+    if not summary:  # local model: translate everything that is missing in large batches before building the pages
+        todo = []
+        for pno in pages:
+            if learn and pno < front_end:
+                continue
+            _, blocks, links = data[pno]
+            todo += [b.text for b in blocks if b.translate]
+            if not learn:
+                todo += [lk.anchor for lk in links if lk.owner is not None and lk.info.get("kind") == fitz.LINK_URI and lk.anchor]
+        translate_cached.prefetch(todo)
     for pno in tqdm(pages, desc=label, unit="page"):
         page, blocks, links = data[pno]
         final: dict[int, str] = {}
@@ -245,7 +319,8 @@ def collect_elements(doc, pages: list[int], translate_cached, learn: bool, summa
                     a = lk.anchor.strip("()[]{}<>.,;:“”\"' ")
                     by_owner.setdefault(id(lk.owner), []).append((a, a, lk.info["uri"]))
                 for oid, items in by_owner.items():
-                    originals[oid] = linkify(owner_text[oid], items, owner_text[oid])
+                    if oid in owner_text:  # the owner may be a block that is not translated or was replaced by a table
+                        originals[oid] = linkify(owner_text[oid], items, owner_text[oid])
             elif owned:
                 by_owner = {}
                 for lk, a_tr in zip(owned, translate_cached([lk.anchor for lk in owned])):
@@ -254,6 +329,9 @@ def collect_elements(doc, pages: list[int], translate_cached, learn: bool, summa
                     if oid in final:
                         final[oid] = linkify(final[oid], items, owner_text.get(oid, ""))
         el = page_elements(page, blocks, final, body, levels, learn and not summary and not in_front, originals)
+        table_els = [{"kind": "table", "rows": tb.rows, "y0": tb.rect.y0} for tb in page_tables.get(pno, [])]  # not translated
+        if table_els:
+            el = merge_images(el, table_els)
         if images and not summary:
             el = merge_images(el, image_elements(page, images[0], images[1], counter))
         elems[pno] = el
@@ -277,7 +355,7 @@ def export_markdown(src: Path, out_base: Path, backend, pages_spec: str | None, 
     elems = collect_elements(doc, pages, translate_cached, learn and not summary, summary,
                              images=(assets, f"{slug}_assets") if (md or learn) and not summary else None,
                              label="Extracting text" if summary else "Building e-book" if ebook else "Building Markdown" if md else "Building study edition",
-                             ocr=ocr)
+                             ocr=ocr, tables=not summary)
 
     if not summary:
         # study edition: the cover is kept exactly as it is (its own first page), never translated or flowed
@@ -385,6 +463,9 @@ def resolve_ocr(src: Path, args, interactive: bool):
         return None
     if head and not args.ocr:
         msg = f"{src.name}: page(s) {', '.join(str(p + 1) for p in head)} are only pictures (a scan, no text layer)."
+        if args.ocr_declined:  # already answered in the menu: just say what happens
+            print(f"\nnote: {msg} OCR is off, so they stay as they are (choose OCR in the menu, or use --ocr, to read them).")
+            return None
         if not interactive:
             raise SystemExit(msg + "\nThey need OCR to be read. Add --ocr to enable it, or --no-ocr to ignore this warning "
                              "and continue without it.")
@@ -456,12 +537,17 @@ def choose_targets(spec: str | None, interactive: bool = True) -> list[str]:
 
 
 MODES = [  # (key, menu label)
-    ("same", "PDF with the same layout and the SAME font size (default)"),
-    ("adapt", "PDF with the same layout, font may shrink so everything stays in place (--page-adapt)"),
+    ("same", "Translation, keeping the SAME font size (default)"),
+    ("adapt", "Translation, font may shrink so everything stays in place (--page-adapt)"),
     ("learn", "Study edition: original paragraph + translation below it, '[lang]' in #333333 (--learn-language)"),
-    ("md", "Translated text, reflowable: Markdown or EPUB, with headings, lists and pictures (--md, --epub)"),
     ("summary", "Summary by chapter (--summary)"),
-    ("audio", "Audio only: one MP3 per chapter, no document (--audio-only)"),
+    ("audio", "Audio, as a separate step: one MP3 per chapter, no document; reuses the saved translation (--audio-only)"),
+]
+
+FORMATS = [  # asked after the mode, for every mode that makes a document
+    ("pdf", "PDF (keeps the page layout where the mode allows it)"),
+    ("md", "Markdown (.md): headings, lists and pictures; the text reflows (--md)"),
+    ("epub", "EPUB e-book: reads on e-readers and apps; the text reflows (--epub)"),
 ]
 
 
@@ -470,23 +556,21 @@ def ask_options(args) -> None:
     mode_given = any(v is not None for v in (args.page_adapt, args.md, args.summary, args.learn)) or args.audio_only or args.ebook
     if not mode_given:
         key = MODES[_ask_choice("\nWhat do you want to generate?", MODES)][0]
-        args.page_adapt, args.learn, args.md, args.summary = key == "adapt", key == "learn", key == "md", key == "summary"
+        args.page_adapt, args.learn, args.summary = key == "adapt", key == "learn", key == "summary"
+        args.md = args.ebook = False
         if key == "audio":
             args.audio_only = True
-        if key == "md":  # Markdown and EPUB are the two reflowable formats
-            pick = _ask_choice("\nOutput format?", [("md", "Generate Markdown MD"), ("epub", "Generate EPUB e-book")])
-            args.md, args.ebook = pick == 0, pick == 1
-        elif key in ("learn", "summary"):
-            pick = _ask_choice("\nOutput format?", [("pdf", "Generate PDF"), ("md", "Generate Markdown MD"),
-                                                    ("epub", "Generate EPUB e-book")])
+        else:
+            pick = _ask_choice("\nOutput format?", FORMATS)
             args.md, args.ebook = pick == 1, pick == 2
     if args.audio is None:
-        pick = _ask_choice("\nRead the document aloud (MP3 per chapter)?", [
-            ("none", "No audio"),
-            ("piper", "Piper: fast, ~63 MB per voice, decent quality"),
-            ("kokoro", "Kokoro: more natural, ~120 MB, a bit slower"),
-        ], default=2 if args.audio_only else 1)
-        args.audio = ["none", "piper", "kokoro"][pick]
+        if args.audio_only:  # audio is its own step: the documents above are made without it
+            args.audio = ["piper", "kokoro"][_ask_choice("\nVoice for the audio (MP3 per chapter)?", [
+                ("piper", "Piper: fast, ~63 MB per voice, decent quality"),
+                ("kokoro", "Kokoro: more natural, ~120 MB, a bit slower"),
+            ])]
+        else:
+            args.audio = "none"
     if args.audio in ("piper", "kokoro") and args.audio_source is None:
         args.audio_source = ["translation", "original", "both"][_ask_choice("\nWhat should the audio read?", [
             ("translation", "The translation"),
@@ -499,6 +583,14 @@ def ask_options(args) -> None:
             ("ollama", "ollama, local (default model qwen2.5:7b; run 'ollama pull qwen2.5:7b' once)"),
             ("claude", "claude, Anthropic API (needs ANTHROPIC_API_KEY in .env)"),
         ])]
+    if not (args.ocr or args.no_ocr):  # OCR is slow: it only runs when chosen here (or with --ocr)
+        if _ask_choice("\nRead scanned pages (pictures only, no text) with OCR?", [
+            ("no", "No (default, faster)"),
+            ("ocr", "Yes, run OCR on pages without text (--ocr, slower)"),
+        ]) == 1:
+            args.ocr = True
+        else:
+            args.ocr_declined = True
     if args.pages is None:
         args.pages = _ask("\nPages to process, e.g. 1-5,9 [all]: ") or None
 
@@ -543,6 +635,7 @@ def main() -> None:
     ap.add_argument("--no-ocr", action="store_true", help="ignore the scanned-pages warning and continue without OCR")
     ap.add_argument("--no-cache", action="store_true", help="ignore previously cached translations")
     ap.add_argument("-y", "--yes", action="store_true", help="do not ask questions: use the options given (defaults otherwise)")
+    ap.set_defaults(ocr_declined=False)
     args = ap.parse_args()
 
     files = args.files or sorted(args.pdf_dir.glob("*.pdf"))
@@ -558,8 +651,8 @@ def main() -> None:
             setattr(args, name, False)
     if args.audio_only and args.audio in (None, "none"):
         args.audio = "piper"
-    if args.learn and args.page_adapt:
-        print("note: --learn-language builds a flowing document, so --page-adapt has no effect.")
+    if args.page_adapt and (args.learn or args.md or args.ebook):
+        print("note: Markdown, EPUB and the study edition are flowing documents, so --page-adapt has no effect.")
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     for target in targets:
         backend = make_backend(args.backend, target, args.model)

@@ -114,9 +114,9 @@ The detailed path, with the libraries behind each step, is in [Under the hood](#
 
 ## The menu
 
-`start` asks you, before doing anything: the **language(s)**, **what to generate** (same-layout PDF, smaller-font PDF, study edition,
-Markdown, summary, audio only), **PDF, Markdown or e-book (EPUB)**, whether to **read it aloud** (Piper, Kokoro or no audio) and what the voice reads,
-and the **pages**. Anything you pass on the command line is not asked again; `-y` skips every question.
+`start` asks you, before doing anything: the **language(s)**, **what to generate** (translation, translation with a smaller font, study edition,
+summary, audio), the **output format** (**PDF, Markdown or EPUB**, for any of them except audio), whether to read scanned pages with **OCR**,
+and the **pages**. Audio is a separate step: choose **Audio** in the menu (it reuses the saved translation). Anything you pass on the command line is not asked again; `-y` skips every question.
 
 <p align="center"><img src="docs/screenshots/terminal.png" alt="The terminal asks what you want, then works" width="760"><br><sub>The terminal asks what you want, then works</sub></p>
 
