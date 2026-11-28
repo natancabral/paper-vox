@@ -22,20 +22,24 @@ done
 [ -n "$PY" ] || { echo "Python 3.10+ with venv not found. On Ubuntu/Debian: sudo apt install python3-venv"; exit 1; }
 echo "Using $($PY --version)"
 
+# a venv copied or moved from another folder keeps the old paths: recreate it
+if [ -d .venv ] && ! .venv/bin/python -m pip --version >/dev/null 2>&1; then
+  echo "Recreating .venv (it was moved or is broken)"; rm -rf .venv
+fi
 [ -d .venv ] || "$PY" -m venv .venv
-. .venv/bin/activate
-pip install --upgrade pip
+VPY=.venv/bin/python
+"$VPY" -m pip install --upgrade pip
 
 if [ "$CPU" = 1 ]; then
-  pip install torch --index-url https://download.pytorch.org/whl/cpu
+  "$VPY" -m pip install torch --index-url https://download.pytorch.org/whl/cpu
 fi
-pip install -r requirements.txt
+"$VPY" -m pip install -r requirements.txt
 
 mkdir -p pdf output fonts
 [ -f .env ] || cp .env.example .env
 
 if [ "$DL" = 1 ]; then
-  DLLIST="$DLLIST" python - <<'PYEOF'
+  DLLIST="$DLLIST" "$VPY" - <<'PYEOF'
 import os
 from transformers import MarianMTModel, MarianTokenizer
 models = {"pt": "Helsinki-NLP/opus-mt-tc-big-en-pt", "es": "Helsinki-NLP/opus-mt-tc-big-en-es", "fr": "Helsinki-NLP/opus-mt-tc-big-en-fr"}

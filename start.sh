@@ -6,6 +6,6 @@
 #   ./start.sh --backend ollama --model qwen2.5:7b
 set -euo pipefail
 cd "$(dirname "$0")"
-[ -d .venv ] || { echo "Run ./install.sh first."; exit 1; }
-. .venv/bin/activate
-exec python -m pdf_translate "$@"
+# call the venv's python directly: "activate" hard-codes the folder the venv was created in
+[ -x .venv/bin/python ] || { echo "Run ./install.sh first."; exit 1; }
+exec .venv/bin/python -m pdf_translate "$@"
