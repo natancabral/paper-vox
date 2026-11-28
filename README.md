@@ -24,7 +24,7 @@
 > **permission** to process: your own, in the **public domain**, or under a **license that allows** translation and adaptation.
 > The author is **not responsible** for how the tool is used. See [Intended use and copyright](#intended-use-and-copyright).
 
-<p align="center"><img src="docs/demo.gif" alt="Original page vs. translated page, same layout" width="640"></p>
+<p align="center"><img src="docs/demo.gif" alt="Original page vs. translated page, same layout" width="420"></p>
 
 <table>
 <tr><td align="center" width="50%"><img src="docs/screenshots/en.png" alt="Original (EN)"><br><sub>Original (EN)</sub></td><td align="center" width="50%"><img src="docs/screenshots/pt-br.png" alt="Translated (pt-BR), same layout"><br><sub>Translated (pt-BR), same layout</sub></td></tr>

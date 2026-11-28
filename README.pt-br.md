@@ -24,7 +24,7 @@
 > que você tem **autorização** para processar: seus, de **domínio público** ou com **licença que permita** tradução e adaptação.
 > O autor **não se responsabiliza** pela forma como a ferramenta é usada. Veja [Uso previsto e direitos autorais](#uso-previsto-e-direitos-autorais).
 
-<p align="center"><img src="docs/demo.gif" alt="Original page vs. translated page, same layout" width="640"></p>
+<p align="center"><img src="docs/demo.gif" alt="Original page vs. translated page, same layout" width="420"></p>
 
 <table>
 <tr><td align="center" width="50%"><img src="docs/screenshots/en.png" alt="Original (EN)"><br><sub>Original (EN)</sub></td><td align="center" width="50%"><img src="docs/screenshots/pt-br.png" alt="Traduzido (pt-BR), mesmo layout"><br><sub>Traduzido (pt-BR), mesmo layout</sub></td></tr>

@@ -24,7 +24,7 @@
 > que sur des documents que vous avez l'**autorisation** de traiter : les vôtres, du **domaine public** ou sous une **licence qui autorise**
 > la traduction et l'adaptation. L'auteur **n'est pas responsable** de l'usage de l'outil. Voir [Usage prévu et droit d'auteur](#usage-prévu-et-droit-dauteur).
 
-<p align="center"><img src="docs/demo.gif" alt="Original page vs. translated page, same layout" width="640"></p>
+<p align="center"><img src="docs/demo.gif" alt="Original page vs. translated page, same layout" width="420"></p>
 
 <table>
 <tr><td align="center" width="50%"><img src="docs/screenshots/en.png" alt="Original (EN)"><br><sub>Original (EN)</sub></td><td align="center" width="50%"><img src="docs/screenshots/pt-br.png" alt="Traduit (pt-BR), même mise en page"><br><sub>Traduit (pt-BR), même mise en page</sub></td></tr>
