@@ -15,6 +15,7 @@ from pathlib import Path
 from tqdm import tqdm
 
 from .backends import LANG_MENU, LANGS, make_backend
+from .compress import compress_pdf, parse_ratio, report as compress_report
 from .ebook import write_ebook
 from .extract import extract_blocks, fitz
 from .ocr import Ocr, is_image_only, ocr_blocks, pages_to_ocr, scanned_at_start
@@ -262,7 +263,7 @@ def translate_pdf(src: Path, dst: Path, backend, pages_spec: str | None, use_cac
 
 
 def collect_elements(doc, pages: list[int], translate_cached, learn: bool, summary: bool, images=None,
-                     label: str = "Building text", ocr=None, tables: bool = False) -> dict:
+                     label: str = "Building text", ocr=None, tables: bool = False, compress: float | None = None) -> dict:
     """{page index: [elements]}: headings, paragraphs, list items, code, tables and pictures in reading order.
     learn=True keeps each original paragraph and adds its translation ('tr'). images=(folder, relative name) saves pictures.
     tables=True builds real tables (kept in the original language) instead of one paragraph per cell."""
@@ -333,14 +334,15 @@ def collect_elements(doc, pages: list[int], translate_cached, learn: bool, summa
         if table_els:
             el = merge_images(el, table_els)
         if images and not summary:
-            el = merge_images(el, image_elements(page, images[0], images[1], counter))
+            el = merge_images(el, image_elements(page, images[0], images[1], counter, compress))
         elems[pno] = el
 
     return elems
 
 
 def export_markdown(src: Path, out_base: Path, backend, pages_spec: str | None, use_cache: bool,
-                    md: bool, summary: bool, target: str, learn: bool = False, ocr=None, ebook: bool = False) -> None:
+                    md: bool, summary: bool, target: str, learn: bool = False, ocr=None, ebook: bool = False,
+                    compress: float | None = None) -> None:
     """--md: translated Markdown. --summary: summary by chapters (PDF, or Markdown with --md).
     --learn-language: bilingual study edition (original paragraph + translation below), PDF or Markdown.
     --ebook: the same text as --md, packed as an EPUB e-book (open standard, read by most e-readers and apps)."""
@@ -355,7 +357,7 @@ def export_markdown(src: Path, out_base: Path, backend, pages_spec: str | None, 
     elems = collect_elements(doc, pages, translate_cached, learn and not summary, summary,
                              images=(assets, f"{slug}_assets") if (md or learn) and not summary else None,
                              label="Extracting text" if summary else "Building e-book" if ebook else "Building Markdown" if md else "Building study edition",
-                             ocr=ocr, tables=not summary)
+                             ocr=ocr, tables=not summary, compress=compress if md else None)  # PDFs are compressed afterwards
 
     if not summary:
         # study edition: the cover is kept exactly as it is (its own first page), never translated or flowed
@@ -550,6 +552,14 @@ FORMATS = [  # asked after the mode, for every mode that makes a document
     ("epub", "EPUB e-book: reads on e-readers and apps; the text reflows (--epub)"),
 ]
 
+COMPRESS = [  # (ratio, menu label): asked for PDF, Markdown and EPUB (not audio)
+    (None, "No (default): full quality, original size"),
+    (0.7, "Light: file ~70% of the original size, pictures barely change (--compress 0.7)"),
+    (0.5, "Medium: file ~50% of the original size, pictures a bit softer (--compress 0.5)"),
+    (0.3, "Strong: file ~30% of the original size, pictures visibly softer (--compress 0.3)"),
+    (0.1, "Maximum: smallest file, ~10% of the original size, low-quality pictures (--compress 0.1)"),
+]
+
 
 def ask_options(args) -> None:
     """Asks the translation options that were not given on the command line (never hardware settings)."""
@@ -583,6 +593,9 @@ def ask_options(args) -> None:
             ("ollama", "ollama, local (default model qwen2.5:7b; run 'ollama pull qwen2.5:7b' once)"),
             ("claude", "claude, Anthropic API (needs ANTHROPIC_API_KEY in .env)"),
         ])]
+    if args.compress is None and not args.audio_only and not (args.summary and (args.md or args.ebook)):  # summaries in Markdown/EPUB have no pictures
+        kind = "EPUB" if args.ebook else "Markdown" if args.md else "PDF"
+        args.compress = COMPRESS[_ask_choice(f"\nCompress the {kind}? (smaller file = lower picture quality; text stays sharp; the size is approximate)", COMPRESS)][0]
     if not (args.ocr or args.no_ocr):  # OCR is slow: it only runs when chosen here (or with --ocr)
         if _ask_choice("\nRead scanned pages (pictures only, no text) with OCR?", [
             ("no", "No (default, faster)"),
@@ -631,6 +644,9 @@ def main() -> None:
     ap.add_argument("--audio-source", choices=["translation", "original", "both"], default=None,
                     help="what the audio reads: the translation, the original, or both (original then translation)")
     ap.add_argument("--audio-only", action="store_true", help="generate only the audio, no PDF/Markdown")
+    ap.add_argument("--compress", nargs="?", const=0.5, default=None, type=parse_ratio, metavar="N",
+                    help="shrink the result (PDF, or the pictures of Markdown/EPUB): final size relative to the original, 0.5 or 50 (or 50%%) = half "
+                         "(default 0.5 when no value is given). ./pdf-compress.sh compresses any PDF on its own")
     ap.add_argument("--ocr", action="store_true", help="read pages that are only pictures (scans) with OCR")
     ap.add_argument("--no-ocr", action="store_true", help="ignore the scanned-pages warning and continue without OCR")
     ap.add_argument("--no-cache", action="store_true", help="ignore previously cached translations")
@@ -667,9 +683,12 @@ def main() -> None:
                 base = args.out_dir / f"{label} - {stamp}"
                 if args.md or args.summary or args.learn or args.ebook:
                     export_markdown(f, base, backend, args.pages, not args.no_cache, args.md, args.summary, target, args.learn, ocr,
-                                    args.ebook)
+                                    args.ebook, args.compress)
                 else:
                     translate_pdf(f, base.with_suffix(".pdf"), backend, args.pages, not args.no_cache, args.page_adapt, target, ocr)
+                if args.compress and not (args.md or args.ebook) and base.with_suffix(".pdf").exists():
+                    pdf = base.with_suffix(".pdf")
+                    compress_report(pdf.name, *compress_pdf(pdf, pdf, args.compress))
             if args.audio in ("piper", "kokoro"):
                 export_audio(f, args.out_dir, backend, args.pages, not args.no_cache, target, args.audio,
                              args.audio_source or "translation", stamp, ocr)

@@ -29,8 +29,8 @@ def heading_levels(pages_blocks: list[list[Block]], body: float) -> dict:
     return {s: min(i + 1, 4) for i, s in enumerate(sizes)}
 
 
-def image_elements(page, assets_dir, rel_dir: str, counter: list) -> list[dict]:
-    """Saves each picture of the page as PNG and returns elements positioned by y."""
+def image_elements(page, assets_dir, rel_dir: str, counter: list, compress: float | None = None) -> list[dict]:
+    """Saves each picture of the page as PNG (or, with compress=ratio, a smaller JPEG) and returns elements positioned by y."""
     out = []
     for b in page.get_text("dict")["blocks"]:
         if b["type"] != 1:
@@ -40,8 +40,14 @@ def image_elements(page, assets_dir, rel_dir: str, counter: list) -> list[dict]:
             continue
         assets_dir.mkdir(parents=True, exist_ok=True)
         counter[0] += 1
-        name = f"img{counter[0]:04d}.png"
-        page.get_pixmap(clip=r, dpi=150).save(assets_dir / name)
+        if compress:
+            from .compress import settings
+            dpi, quality = settings(compress)
+            name = f"img{counter[0]:04d}.jpg"
+            (assets_dir / name).write_bytes(page.get_pixmap(clip=r, dpi=min(150, dpi), alpha=False).tobytes("jpeg", jpg_quality=quality))
+        else:
+            name = f"img{counter[0]:04d}.png"
+            page.get_pixmap(clip=r, dpi=150).save(assets_dir / name)
         out.append({"kind": "img", "text": f"{rel_dir}/{name}", "y0": r.y0})
     return out
 
