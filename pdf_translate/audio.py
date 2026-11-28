@@ -1,14 +1,21 @@
 """Audio: reads the document aloud, chapter by chapter, with a LOCAL text-to-speech model and writes one MP3 per chapter.
 
-Engines (chosen in the terminal or with --audio piper|kokoro):
-  piper   fast (CPU), ~63 MB per voice, decent quality
-  kokoro  more natural, ~120 MB (int8 model + voices), CPU via ONNX
+Engines (chosen in the terminal or with --audio piper|kokoro|chatterbox, --voice female|male):
+  piper       fast (CPU), ~63 MB per voice, decent quality
+  kokoro      more natural, ~120 MB (int8 model + voices), CPU via ONNX
+  chatterbox  the most natural and expressive (GPU); ~7 GB, installed in its own environment only after you agree
 Voices are downloaded on first use to ~/.cache/pdf-translate/audio.
 """
 from __future__ import annotations
 
+import json
+import os
 import re
+import shutil
+import subprocess
+import sys
 import urllib.parse
+import wave
 import urllib.request
 from pathlib import Path
 
@@ -27,13 +34,13 @@ PIPER_VOICES = {
 }
 PIPER_BASE = "https://huggingface.co/rhasspy/piper-voices/resolve/main/"
 
-# language code -> (Kokoro voice, espeak language used for phonemes)
+# language code -> ({voice gender: Kokoro voice}, espeak language used for phonemes)
 KOKORO_VOICES = {
-    "en": ("af_heart", "en-us"),
-    "pt-br": ("pf_dora", "pt-br"),
-    "pt-pt": ("pf_dora", "pt-br"),  # Kokoro has no European Portuguese voice: Brazilian voice is used
-    "es": ("ef_dora", "es"),
-    "fr": ("ff_siwis", "fr-fr"),
+    "en": ({"female": "af_heart", "male": "am_michael"}, "en-us"),
+    "pt-br": ({"female": "pf_dora", "male": "pm_alex"}, "pt-br"),
+    "pt-pt": ({"female": "pf_dora", "male": "pm_alex"}, "pt-br"),  # no European Portuguese voice: the Brazilian one is used
+    "es": ({"female": "ef_dora", "male": "em_alex"}, "es"),
+    "fr": ({"female": "ff_siwis", "male": "ff_siwis"}, "fr-fr"),  # Kokoro has only a female French voice
 }
 KOKORO_BASE = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/"
 KOKORO_FILES = ("kokoro-v1.0.int8.onnx", "voices-v1.0.bin")
@@ -57,7 +64,7 @@ def _download(url: str, dest: Path) -> Path:
 class PiperEngine:
     name = "piper"
 
-    def __init__(self):
+    def __init__(self, voice: str = "female"):  # one voice per language: the gender is not chosen
         try:
             from piper import PiperVoice
         except ImportError:
@@ -83,8 +90,11 @@ class PiperEngine:
 
 class KokoroEngine:
     name = "kokoro"
+    speed = 0.92  # a little slower than 1.0 sounds less hurried and less robotic
+    chunk = 380   # sentences are joined up to this length: the model gets context and keeps the intonation flowing
 
-    def __init__(self):
+    def __init__(self, voice: str = "female"):
+        self.gender = voice
         try:
             from kokoro_onnx import Kokoro
         except ImportError:
@@ -93,12 +103,148 @@ class KokoroEngine:
         self.k = Kokoro(str(model), str(voices))
 
     def say(self, text: str, lang: str) -> tuple[np.ndarray, int]:
-        voice, espeak = KOKORO_VOICES[lang]
-        samples, rate = self.k.create(text, voice=voice, speed=1.0, lang=espeak)
+        voices, espeak = KOKORO_VOICES[lang]
+        voice = voices.get(self.gender, voices["female"])
+        samples, rate = self.k.create(text, voice=voice, speed=self.speed, lang=espeak)
         return (np.clip(samples, -1, 1) * 32767).astype(np.int16), rate
 
 
-ENGINES = {"piper": PiperEngine, "kokoro": KokoroEngine}
+# ------------------------------------------------------------------ Chatterbox (own environment, installed on request)
+
+ROOT = Path(__file__).resolve().parent.parent
+CHATTERBOX_VENV = ROOT / ".venv-chatterbox"
+CHATTERBOX_PACKAGE = "chatterbox-tts==0.1.7"
+CHATTERBOX_PACKAGES_GB = 4.0  # torch with CUDA and the other Python packages
+CHATTERBOX_MODEL_GB = 3.1     # ResembleAI/chatterbox multilingual weights (Hugging Face cache)
+CHATTERBOX_LANGS = {"en": "en", "pt-br": "pt", "pt-pt": "pt", "es": "es", "fr": "fr"}
+# a short sample read by Kokoro gives Chatterbox the voice (female/male) and the accent of each language
+REFERENCE_TEXT = {
+    "en": "Hello! This is a short sample, read calmly and naturally. It only serves as a reference for the voice.",
+    "pt-br": "Olá! Este é um pequeno trecho de exemplo, lido com calma e naturalidade. Ele serve apenas de referência para a voz.",
+    "pt-pt": "Olá! Este é um pequeno trecho de exemplo, lido com calma e naturalidade. Ele serve apenas de referência para a voz.",
+    "es": "¡Hola! Este es un pequeño fragmento de ejemplo, leído con calma y naturalidad. Solo sirve como referencia para la voz.",
+    "fr": "Bonjour ! Voici un court extrait, lu calmement et naturellement. Il sert seulement de référence pour la voix.",
+}
+
+
+def _venv_python(venv: Path) -> Path:
+    return venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+
+
+def _hf_hub() -> Path:
+    if os.environ.get("HF_HUB_CACHE"):
+        return Path(os.environ["HF_HUB_CACHE"])
+    return Path(os.environ.get("HF_HOME") or Path.home() / ".cache" / "huggingface") / "hub"
+
+
+def chatterbox_missing() -> tuple[float, float]:
+    """(GB of Python packages, GB of model) that still have to be downloaded; (0, 0) when ready."""
+    packages = 0.0 if (CHATTERBOX_VENV / ".installed").exists() else CHATTERBOX_PACKAGES_GB
+    model_dir = _hf_hub() / "models--ResembleAI--chatterbox"
+    model = 0.0 if any(model_dir.glob("snapshots/*/t3_*.safetensors")) else CHATTERBOX_MODEL_GB
+    return packages, model
+
+
+def chatterbox_download_ok(interactive: bool) -> bool:
+    """Says what Chatterbox still needs to download and, in the terminal, asks first. Nothing is downloaded here."""
+    packages, model = chatterbox_missing()
+    if not packages and not model:
+        return True
+    free = min(shutil.disk_usage(p).free for p in (ROOT, _hf_hub().parent if _hf_hub().parent.exists() else Path.home()))
+    print(f"\nChatterbox is not downloaded yet. First use downloads about {packages + model:.1f} GB:")
+    if packages:
+        print(f"  - Python packages (torch with CUDA, ...): ~{packages:.0f} GB, into {CHATTERBOX_VENV.name}/")
+    if model:
+        print(f"  - the voice model: ~{model:.1f} GB, into {_hf_hub()}")
+    print(f"  Free disk space: {free / 1e9:.1f} GB. It runs on the GPU (NVIDIA); on the CPU it is very slow.")
+    if free / 1e9 < packages + model + 1:
+        print("  warning: there is probably not enough free space.")
+    if not interactive:
+        print("  (--audio chatterbox was given: downloading.)")
+        return True
+    try:
+        ans = input("Download it now? [y/N]: ").strip().lower()
+    except EOFError:
+        ans = ""
+    return ans.startswith(("y", "s"))
+
+
+def _install_chatterbox() -> Path:
+    """Its own environment, so its pinned packages never change the ones used for translation."""
+    py = _venv_python(CHATTERBOX_VENV)
+    if (CHATTERBOX_VENV / ".installed").exists():
+        return py
+    print(f"Installing Chatterbox into {CHATTERBOX_VENV.name}/ (one time) ...")
+    base = getattr(sys, "_base_executable", None) or sys.executable
+    if not py.exists():
+        subprocess.run([base, "-m", "venv", str(CHATTERBOX_VENV)], check=True)
+    pip = [str(py), "-m", "pip", "install", "--upgrade"]
+    subprocess.run(pip + ["pip"], check=True)
+    if os.name == "nt" and shutil.which("nvidia-smi"):  # on Windows the default torch is CPU-only
+        subprocess.run(pip + ["torch", "torchaudio", "--index-url", "https://download.pytorch.org/whl/cu128"], check=True)
+    torch_pins = [] if os.name == "nt" else ["torch~=2.11.0", "torchaudio~=2.11.0"]  # a torch/torchaudio pair built together
+    if subprocess.run(pip + [CHATTERBOX_PACKAGE] + torch_pins).returncode != 0:
+        raise SystemExit(f"Could not install Chatterbox. Delete {CHATTERBOX_VENV.name}/ to try again from scratch.")
+    (CHATTERBOX_VENV / ".installed").write_text(CHATTERBOX_PACKAGE, encoding="utf-8")
+    return py
+
+
+class ChatterboxEngine:
+    """Runs in its own Python (.venv-chatterbox) through a small worker process; the voice comes from a Kokoro sample."""
+    name = "chatterbox"
+    chunk = 300  # Chatterbox keeps a good intonation up to about this length
+
+    def __init__(self, voice: str = "female"):
+        py = _install_chatterbox()
+        worker = Path(__file__).with_name("chatterbox_worker.py")
+        print("Loading Chatterbox (the first time the model is downloaded) ...")
+        self.proc = subprocess.Popen([str(py), "-I", str(worker)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     text=True, encoding="utf-8", bufsize=1)
+        reply = self._read()
+        if "error" in reply:
+            raise SystemExit(f"Chatterbox could not start: {reply['error']}")
+        self.gender, self.refs, self.kokoro = voice, {}, None
+        self.tmp = CACHE_DIR / "chatterbox"
+        self.tmp.mkdir(parents=True, exist_ok=True)
+
+    def _read(self) -> dict:
+        line = self.proc.stdout.readline()
+        if not line:
+            raise SystemExit("Chatterbox stopped unexpectedly (see the messages above).")
+        return json.loads(line)
+
+    def _reference(self, lang: str) -> str:
+        if lang not in self.refs:
+            path = self.tmp / f"reference-{lang}-{self.gender}.wav"
+            if not path.exists():
+                self.kokoro = self.kokoro or KokoroEngine(self.gender)
+                audio, rate = self.kokoro.say(REFERENCE_TEXT[lang], lang)
+                with wave.open(str(path), "wb") as w:
+                    w.setnchannels(1)
+                    w.setsampwidth(2)
+                    w.setframerate(rate)
+                    w.writeframes(audio.tobytes())
+            self.refs[lang] = str(path)
+        return self.refs[lang]
+
+    def say(self, text: str, lang: str) -> tuple[np.ndarray, int]:
+        out = self.tmp / "piece.raw"
+        self.proc.stdin.write(json.dumps({"text": text, "lang": CHATTERBOX_LANGS[lang], "ref": self._reference(lang),
+                                          "out": str(out)}) + "\n")
+        self.proc.stdin.flush()
+        reply = self._read()
+        if "error" in reply:
+            raise RuntimeError(reply["error"])
+        return np.fromfile(out, dtype=np.int16), reply["sr"]
+
+    def __del__(self):
+        proc = getattr(self, "proc", None)
+        if proc and proc.poll() is None:
+            proc.stdin.close()
+            proc.wait(timeout=30)
+
+
+ENGINES = {"piper": PiperEngine, "kokoro": KokoroEngine, "chatterbox": ChatterboxEngine}
 
 
 # ------------------------------------------------------------------ text preparation
@@ -116,8 +262,9 @@ def speakable(text: str) -> str:
     return re.sub(r"\s+", " ", t).strip()
 
 
-def sentences(text: str, limit: int = 260) -> list[str]:
-    """Short pieces: TTS models handle sentences better than whole paragraphs."""
+def sentences(text: str, limit: int = 260, join: int = 0) -> list[str]:
+    """Short pieces: TTS models handle sentences better than whole paragraphs.
+    join > 0 glues consecutive sentences back together up to that length (smoother intonation on engines that cope)."""
     from .backends import split_sentences
 
     out: list[str] = []
@@ -129,7 +276,16 @@ def sentences(text: str, limit: int = 260) -> list[str]:
             s = s[cut + 1:].strip()
         if s:
             out.append(s)
-    return [x for x in out if re.search(r"\w", x)]
+    out = [x for x in out if re.search(r"\w", x)]
+    if join:
+        merged: list[str] = []
+        for x in out:
+            if merged and len(merged[-1]) + 1 + len(x) <= join:
+                merged[-1] += " " + x
+            else:
+                merged.append(x)
+        out = merged
+    return out
 
 
 def segments(elems: list[dict], source: str, target: str, src_lang: str = "en") -> list[tuple[str, str, float]]:
@@ -165,10 +321,11 @@ def _resample(a: np.ndarray, src: int, dst: int) -> np.ndarray:
 
 def synthesize_chapter(engine, segs: list[tuple[str, str, float]], desc: str, rate: int = 24000) -> np.ndarray:
     chunks: list[np.ndarray] = []
-    total = sum(len(sentences(t)) for t, _, _ in segs)
+    join = getattr(engine, "chunk", 0)
+    total = sum(len(sentences(t, join=join)) for t, _, _ in segs)
     with tqdm(total=total, desc=desc, unit="sent", leave=False) as bar:
         for text, lang, pause in segs:
-            for piece in sentences(text):
+            for piece in sentences(text, join=join):
                 try:
                     audio, sr = engine.say(piece, lang)
                 except Exception as exc:  # one bad sentence must not stop a whole chapter

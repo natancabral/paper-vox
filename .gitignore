@@ -17,3 +17,4 @@ pdf/*
 !docs/examples/*.pdf
 
 .cache/
+.venv-chatterbox/

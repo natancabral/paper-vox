@@ -263,7 +263,8 @@ def translate_pdf(src: Path, dst: Path, backend, pages_spec: str | None, use_cac
 
 
 def collect_elements(doc, pages: list[int], translate_cached, learn: bool, summary: bool, images=None,
-                     label: str = "Building text", ocr=None, tables: bool = False, compress: float | None = None) -> dict:
+                     label: str = "Building text", ocr=None, tables: bool = False, compress: float | None = None,
+                     keep_front: bool = True) -> dict:
     """{page index: [elements]}: headings, paragraphs, list items, code, tables and pictures in reading order.
     learn=True keeps each original paragraph and adds its translation ('tr'). images=(folder, relative name) saves pictures.
     tables=True builds real tables (kept in the original language) instead of one paragraph per cell."""
@@ -290,7 +291,7 @@ def collect_elements(doc, pages: list[int], translate_cached, learn: bool, summa
 
     front_end = 0  # first page that belongs to the book proper: where the first bookmark points (e.g. "Preface")
     toc_pages = [p - 1 for _, _, p in doc.get_toc(simple=True) if p - 1 in pages]
-    if learn and toc_pages:
+    if learn and toc_pages and keep_front:
         front_end = min(toc_pages)
     counter = [0]
     elems: dict[int, list[dict]] = {}
@@ -420,29 +421,37 @@ def export_markdown(src: Path, out_base: Path, backend, pages_spec: str | None, 
 
 
 def export_audio(src: Path, out_dir: Path, backend, pages_spec: str | None, use_cache: bool, target: str,
-                 engine_name: str, source: str, stamp: str, ocr=None) -> None:
+                 engine_name: str, source: str, stamp: str, ocr=None, voice: str = "female") -> None:
     """One MP3 per chapter. source: 'translation', 'original' or 'both' (original first, then the translation)."""
     doc = fitz.open(src)
     pages = parse_pages(pages_spec, len(doc))
     cache_file = out_dir / ".cache" / f"{src.stem}.{target}.{backend.name}.json"
     translate_cached = make_translator(doc, backend, cache_file, use_cache)
     translated = source != "original"
+    front_free = True
+    if translated:  # cover, credits and contents before the first bookmark are not translated, so they are not read either
+        toc_pages = [p - 1 for _, _, p in doc.get_toc(simple=True) if p - 1 in pages]
+        body = [p for p in pages if not toc_pages or p >= min(toc_pages)]
+        if body:
+            pages = body
+        else:  # the selection is only front matter: translate it, otherwise there would be nothing to read
+            front_free = False
     # 'original' must NOT go through the translator (collect_elements only keeps the source text when told not to translate);
     # 'translation' and 'both' keep the original in e['text'] and the translation in e['tr']
-    elems = collect_elements(doc, pages, translate_cached, learn=translated, summary=not translated, label="Preparing text", ocr=ocr)
+    elems = collect_elements(doc, pages, translate_cached, learn=translated, summary=not translated, label="Preparing text", ocr=ocr, keep_front=front_free)
     chapters = [(t, ps) for t, ps in split_chapters(doc, pages, {p: assemble([elems[p]]) for p in pages})
                 if t.lower() != "front matter"]  # cover, credits and copyright are not read
     if not chapters:
         raise SystemExit("Nothing to read in the selected pages.")
     titles_tr = translate_cached([t for t, _ in chapters]) if translated else [t for t, _ in chapters]
 
-    engine = tts.ENGINES[engine_name]()  # voices are downloaded here, on first use
+    engine = tts.ENGINES[engine_name](voice)  # voices are downloaded here, on first use
     folder = out_dir / f"{src.stem} - {target} - audio - {stamp}"
     folder.mkdir(parents=True, exist_ok=True)
     meta = doc.metadata or {}
     album = meta.get("title") or src.stem
     rate = 24000
-    print(f"{len(chapters)} chapter(s), engine: {engine_name}, reading: {source}")
+    print(f"{len(chapters)} chapter(s), engine: {engine_name} ({voice} voice), reading: {source}")
     for n, ((title, ps), title_tr) in enumerate(zip(chapters, titles_tr), 1):
         head = {"kind": "h", "level": 1, "text": title, "tr": title_tr if translated and title_tr != title else ""}
         segs = tts.segments([head] + [e for p in ps for e in elems[p]], source, target)
@@ -560,6 +569,13 @@ COMPRESS = [  # (ratio, menu label): asked for PDF, Markdown and EPUB (not audio
     (0.1, "Maximum: smallest file, ~10% of the original size, low-quality pictures (--compress 0.1)"),
 ]
 
+VOICES = [  # (engine, voice, menu label): Chatterbox is last, it is big and only downloaded after you agree
+    ("piper", "female", "Piper: fast, ~63 MB per voice, decent quality"),
+    ("kokoro", "female", "Kokoro, female voice (pf_dora): more natural, ~120 MB, a bit slower"),
+    ("kokoro", "male", "Kokoro, male voice (pm_alex): more natural, ~120 MB, a bit slower"),
+    ("chatterbox", "female", "Chatterbox: the most natural and expressive, needs an NVIDIA GPU; ~7 GB, asks before downloading"),
+]
+
 
 def ask_options(args) -> None:
     """Asks the translation options that were not given on the command line (never hardware settings)."""
@@ -575,13 +591,18 @@ def ask_options(args) -> None:
             args.md, args.ebook = pick == 1, pick == 2
     if args.audio is None:
         if args.audio_only:  # audio is its own step: the documents above are made without it
-            args.audio = ["piper", "kokoro"][_ask_choice("\nVoice for the audio (MP3 per chapter)?", [
-                ("piper", "Piper: fast, ~63 MB per voice, decent quality"),
-                ("kokoro", "Kokoro: more natural, ~120 MB, a bit slower"),
-            ])]
+            while True:
+                engine, voice = VOICES[_ask_choice("\nVoice for the audio (MP3 per chapter)?", [(k, label) for k, _, label in VOICES])][:2]
+                if engine == "chatterbox":
+                    voice = ["female", "male"][_ask_choice("\nChatterbox voice?", [("female", "Female"), ("male", "Male")])]
+                    if not tts.chatterbox_download_ok(True):
+                        continue  # not downloaded: choose another voice
+                    args.chatterbox_ok = True
+                args.audio, args.voice = engine, args.voice or voice
+                break
         else:
             args.audio = "none"
-    if args.audio in ("piper", "kokoro") and args.audio_source is None:
+    if args.audio in tts.ENGINES and args.audio_source is None:
         args.audio_source = ["translation", "original", "both"][_ask_choice("\nWhat should the audio read?", [
             ("translation", "The translation"),
             ("original", "The original text"),
@@ -639,8 +660,10 @@ def main() -> None:
                     type=str2bool, metavar="BOOL",
                     help="study edition: each original paragraph followed by its translation ('[pt-br] ...' in #333333). "
                          "Flowing PDF (or Markdown with --md); the original page layout is not kept")
-    ap.add_argument("--audio", nargs="?", const="piper", choices=["piper", "kokoro", "none"], default=None,
-                    help="also read the document aloud (one MP3 per chapter) with a local voice model: piper or kokoro")
+    ap.add_argument("--audio", nargs="?", const="piper", choices=["piper", "kokoro", "chatterbox", "none"], default=None,
+                    help="also read the document aloud (one MP3 per chapter) with a local voice model: piper, kokoro or chatterbox (most natural; ~7 GB, downloaded only after you agree)")
+    ap.add_argument("--voice", choices=["female", "male"], default=None,
+                    help="voice for kokoro and chatterbox: female (default; pf_dora in Portuguese) or male (pm_alex)")
     ap.add_argument("--audio-source", choices=["translation", "original", "both"], default=None,
                     help="what the audio reads: the translation, the original, or both (original then translation)")
     ap.add_argument("--audio-only", action="store_true", help="generate only the audio, no PDF/Markdown")
@@ -651,7 +674,7 @@ def main() -> None:
     ap.add_argument("--no-ocr", action="store_true", help="ignore the scanned-pages warning and continue without OCR")
     ap.add_argument("--no-cache", action="store_true", help="ignore previously cached translations")
     ap.add_argument("-y", "--yes", action="store_true", help="do not ask questions: use the options given (defaults otherwise)")
-    ap.set_defaults(ocr_declined=False)
+    ap.set_defaults(ocr_declined=False, chatterbox_ok=False)
     args = ap.parse_args()
 
     files = args.files or sorted(args.pdf_dir.glob("*.pdf"))
@@ -667,6 +690,8 @@ def main() -> None:
             setattr(args, name, False)
     if args.audio_only and args.audio in (None, "none"):
         args.audio = "piper"
+    if args.audio == "chatterbox" and not args.chatterbox_ok and not tts.chatterbox_download_ok(interactive):
+        raise SystemExit("Chatterbox was not downloaded. Choose another voice (--audio kokoro or piper).")
     if args.page_adapt and (args.learn or args.md or args.ebook):
         print("note: Markdown, EPUB and the study edition are flowing documents, so --page-adapt has no effect.")
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -689,9 +714,9 @@ def main() -> None:
                 if args.compress and not (args.md or args.ebook) and base.with_suffix(".pdf").exists():
                     pdf = base.with_suffix(".pdf")
                     compress_report(pdf.name, *compress_pdf(pdf, pdf, args.compress))
-            if args.audio in ("piper", "kokoro"):
+            if args.audio in tts.ENGINES:
                 export_audio(f, args.out_dir, backend, args.pages, not args.no_cache, target, args.audio,
-                             args.audio_source or "translation", stamp, ocr)
+                             args.audio_source or "translation", stamp, ocr, args.voice or "female")
 
 
 if __name__ == "__main__":

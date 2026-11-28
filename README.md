@@ -127,6 +127,8 @@ and the **pages**. Audio is a separate step: choose **Audio** in the menu (it re
 ./start.sh --ebook                             # EPUB e-book
 ./start.sh --compress 0.5                      # shrink the PDF result (0.5, 50 or 50%)
 ./pdf-compress.sh pdf/book.pdf -r 0.3          # only compress a PDF (pdf-compress.bat on Windows)
+./start.sh --audio-only --audio kokoro --voice male   # audio with the male Kokoro voice (pm_alex)
+./start.sh --audio-only --audio chatterbox     # most natural voice (GPU); ~7 GB, asks before downloading
 ./start.sh --summary --backend ollama           # chapter summaries (needs a chat model)
 ./start.sh --audio kokoro --audio-source both   # MP3 per chapter: original, then translation
 ./start.sh --audio piper --audio-only -y -t es  # only the audio
