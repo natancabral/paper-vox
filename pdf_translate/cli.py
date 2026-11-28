@@ -268,7 +268,8 @@ def export_markdown(src: Path, out_base: Path, backend, pages_spec: str | None, 
     assets = out_base.parent / f"{slug}_assets"
     elems = collect_elements(doc, pages, translate_cached, learn and not summary, summary,
                              images=(assets, f"{slug}_assets") if (md or learn) and not summary else None,
-                             label="Extracting text" if summary else "Building Markdown", ocr=ocr)
+                             label="Extracting text" if summary else "Building Markdown" if md else "Building study edition",
+                             ocr=ocr)
 
     if not summary:
         # study edition: the cover is kept exactly as it is (its own first page), never translated or flowed
