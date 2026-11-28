@@ -14,6 +14,7 @@ from pathlib import Path
 from tqdm import tqdm
 
 from .backends import LANG_MENU, LANGS, make_backend
+from .ebook import write_ebook
 from .extract import extract_blocks, fitz
 from .ocr import Ocr, is_image_only, ocr_blocks, pages_to_ocr, scanned_at_start
 from . import audio as tts
@@ -67,7 +68,12 @@ def split_urls(text: str) -> list[tuple[str, bool]]:
 
 
 def str2bool(v: str) -> bool:
-    return v.strip().lower() in {"1", "true", "yes", "y", "on"}
+    s = v.strip().lower()
+    if s in {"1", "true", "yes", "y", "on"}:
+        return True
+    if s in {"0", "false", "no", "n", "off"}:
+        return False
+    raise argparse.ArgumentTypeError(f"expected true or false, got '{v}'")
 
 
 def page_blocks(page, links, ocr, ocr_pages):
@@ -256,9 +262,11 @@ def collect_elements(doc, pages: list[int], translate_cached, learn: bool, summa
 
 
 def export_markdown(src: Path, out_base: Path, backend, pages_spec: str | None, use_cache: bool,
-                    md: bool, summary: bool, target: str, learn: bool = False, ocr=None) -> None:
+                    md: bool, summary: bool, target: str, learn: bool = False, ocr=None, ebook: bool = False) -> None:
     """--md: translated Markdown. --summary: summary by chapters (PDF, or Markdown with --md).
-    --learn-language: bilingual study edition (original paragraph + translation below), PDF or Markdown."""
+    --learn-language: bilingual study edition (original paragraph + translation below), PDF or Markdown.
+    --ebook: the same text as --md, packed as an EPUB e-book (open standard, read by most e-readers and apps)."""
+    md = md or ebook  # an e-book is built from the Markdown text
     doc = fitz.open(src)
     pages = parse_pages(pages_spec, len(doc))
     cache_file = out_base.parent / ".cache" / f"{src.stem}.{target}.{backend.name}.json"
@@ -268,7 +276,7 @@ def export_markdown(src: Path, out_base: Path, backend, pages_spec: str | None, 
     assets = out_base.parent / f"{slug}_assets"
     elems = collect_elements(doc, pages, translate_cached, learn and not summary, summary,
                              images=(assets, f"{slug}_assets") if (md or learn) and not summary else None,
-                             label="Extracting text" if summary else "Building Markdown" if md else "Building study edition",
+                             label="Extracting text" if summary else "Building e-book" if ebook else "Building Markdown" if md else "Building study edition",
                              ocr=ocr)
 
     if not summary:
@@ -298,6 +306,12 @@ def export_markdown(src: Path, out_base: Path, backend, pages_spec: str | None, 
             final.close()
             flow.unlink(missing_ok=True)
             shutil.rmtree(assets, ignore_errors=True)
+        elif ebook:
+            title = (doc.metadata or {}).get("title") or src.stem
+            if not learn:
+                title = backend.translate([title], "")[0].strip() or title
+            out = write_ebook(text, out_base, title, target, assets)
+            shutil.rmtree(assets, ignore_errors=True)  # the pictures are inside the e-book now
         else:
             out = out_base.with_suffix(".md")
             out.write_text(text, encoding="utf-8")
@@ -314,7 +328,9 @@ def export_markdown(src: Path, out_base: Path, backend, pages_spec: str | None, 
     title_tr = backend.translate([title], "")[0].strip()
     result = summarize(chat, title_tr, [(t, assemble([elems[p] for p in ps])) for t, ps in chapters], target)
     out_base.parent.mkdir(parents=True, exist_ok=True)
-    if md:
+    if ebook:
+        out = write_ebook(result, out_base, title_tr or title, target)
+    elif md:
         out = out_base.with_suffix(".md")
         out.write_text(result, encoding="utf-8")
     else:
@@ -443,7 +459,7 @@ MODES = [  # (key, menu label)
     ("same", "PDF with the same layout and the SAME font size (default)"),
     ("adapt", "PDF with the same layout, font may shrink so everything stays in place (--page-adapt)"),
     ("learn", "Study edition: original paragraph + translation below it, '[lang]' in #333333 (--learn-language)"),
-    ("md", "Markdown (.md), translated text with headings, lists and pictures (--md)"),
+    ("md", "Translated text, reflowable: Markdown or EPUB, with headings, lists and pictures (--md, --epub)"),
     ("summary", "Summary by chapter (--summary)"),
     ("audio", "Audio only: one MP3 per chapter, no document (--audio-only)"),
 ]
@@ -451,14 +467,19 @@ MODES = [  # (key, menu label)
 
 def ask_options(args) -> None:
     """Asks the translation options that were not given on the command line (never hardware settings)."""
-    mode_given = any(v is not None for v in (args.page_adapt, args.md, args.summary, args.learn)) or args.audio_only
+    mode_given = any(v is not None for v in (args.page_adapt, args.md, args.summary, args.learn)) or args.audio_only or args.ebook
     if not mode_given:
         key = MODES[_ask_choice("\nWhat do you want to generate?", MODES)][0]
         args.page_adapt, args.learn, args.md, args.summary = key == "adapt", key == "learn", key == "md", key == "summary"
         if key == "audio":
             args.audio_only = True
-        if key in ("learn", "summary"):
-            args.md = _ask_choice("\nOutput format?", [("pdf", "Generate PDF"), ("md", "Generate Markdown MD")]) == 1
+        if key == "md":  # Markdown and EPUB are the two reflowable formats
+            pick = _ask_choice("\nOutput format?", [("md", "Generate Markdown MD"), ("epub", "Generate EPUB e-book")])
+            args.md, args.ebook = pick == 0, pick == 1
+        elif key in ("learn", "summary"):
+            pick = _ask_choice("\nOutput format?", [("pdf", "Generate PDF"), ("md", "Generate Markdown MD"),
+                                                    ("epub", "Generate EPUB e-book")])
+            args.md, args.ebook = pick == 1, pick == 2
     if args.audio is None:
         pick = _ask_choice("\nRead the document aloud (MP3 per chapter)?", [
             ("none", "No audio"),
@@ -504,6 +525,8 @@ def main() -> None:
     )
     ap.add_argument("--md", "--markdown", dest="md", nargs="?", const=True, default=None, type=str2bool, metavar="BOOL",
                     help="write a Markdown (.md) file instead of a PDF (pictures go to a *_assets folder)")
+    ap.add_argument("--ebook", "--epub", dest="ebook", nargs="?", const=True, default=None, type=str2bool, metavar="BOOL",
+                    help="write an EPUB e-book (open standard, for e-readers and reading apps) instead of a PDF. Works with --learn-language and --summary too")
     ap.add_argument("--summary", nargs="?", const=True, default=None, type=str2bool, metavar="BOOL",
                     help="summarise the document chapter by chapter (needs --backend ollama or claude). "
                          "PDF by default; with --md the summary is written as Markdown")
@@ -530,7 +553,7 @@ def main() -> None:
     targets = choose_targets(args.target, interactive)
     if interactive:
         ask_options(args)
-    for name in ("page_adapt", "md", "summary", "learn"):  # not given and not asked: off
+    for name in ("page_adapt", "md", "summary", "learn", "ebook"):  # not given and not asked: off
         if getattr(args, name) is None:
             setattr(args, name, False)
     if args.audio_only and args.audio in (None, "none"):
@@ -549,8 +572,9 @@ def main() -> None:
             if not args.audio_only:
                 label = f"{f.stem} - {target}" + (" - summary" if args.summary else " - learn" if args.learn else "")
                 base = args.out_dir / f"{label} - {stamp}"
-                if args.md or args.summary or args.learn:
-                    export_markdown(f, base, backend, args.pages, not args.no_cache, args.md, args.summary, target, args.learn, ocr)
+                if args.md or args.summary or args.learn or args.ebook:
+                    export_markdown(f, base, backend, args.pages, not args.no_cache, args.md, args.summary, target, args.learn, ocr,
+                                    args.ebook)
                 else:
                     translate_pdf(f, base.with_suffix(".pdf"), backend, args.pages, not args.no_cache, args.page_adapt, target, ocr)
             if args.audio in ("piper", "kokoro"):

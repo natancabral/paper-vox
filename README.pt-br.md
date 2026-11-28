@@ -46,10 +46,14 @@ cp meu-artigo.pdf pdf/            # coloque seus PDFs na pasta "pdf"
 **Windows** (Prompt de Comando ou PowerShell)
 
 ```bat
-install.bat                       REM uma vez (use "install.bat gpu" para uma GPU NVIDIA)
+install.bat gpu                   REM uma vez; GPU NVIDIA (sem GPU: install.bat)
 copy meu-artigo.pdf pdf\
 start.bat
 ```
+
+> [!TIP]
+> **GPU NVIDIA no Windows:** rode `install.bat gpu`. O PyPI distribui um PyTorch só para CPU no Windows, então sem isso a tradução roda na CPU (bem mais lenta). A linha de início mostra qual está em uso: `running on cuda` ou `running on cpu`.
+> No **PowerShell**, digite `.\install.bat gpu` e `.\start.bat`.
 
 Os resultados aparecem em `output/`, com o nome `<arquivo> - <idioma> - <data e hora>`.
 
@@ -67,6 +71,7 @@ Use para estudar, preparar aulas, ler um artigo no ônibus — sempre que quiser
 - **PDF traduzido, mesmo layout** — mesmas imagens, posições, cores e **o mesmo tamanho de fonte**; só as palavras mudam. Links, marcadores, tabelas, índice e metadados acompanham.
 - **Edição de estudo** — cada parágrafo original seguido da sua tradução (`[pt-br] …`, `#333333`); a capa fica intacta.
 - **Markdown** — um `.md` limpo com títulos, listas, código, imagens e links.
+- **E-book** — um **EPUB** (padrão aberto, lido pela maioria dos leitores de e-book e aplicativos), com índice e imagens.
 - **Resumos por capítulo** — uma visão geral e um resumo de cada capítulo, com Ollama ou Claude.
 - **Áudio** — um **MP3 por capítulo**, lendo a tradução, o original ou os dois, com vozes locais (Piper ou Kokoro).
 - **OCR para PDFs escaneados** — páginas que são só imagem são lidas com OCR; se as primeiras páginas parecerem um escaneamento, ele avisa (`--ocr` / `--no-ocr`).
@@ -110,13 +115,16 @@ O caminho detalhado, com as bibliotecas de cada etapa, está em [Por dentro](#po
 ## O menu
 
 O `start` pergunta, antes de fazer qualquer coisa: o(s) **idioma(s)**, **o que gerar** (PDF com o mesmo layout, PDF com fonte menor,
-edição de estudo, Markdown, resumo, só áudio), **PDF ou Markdown**, se deve **ler em voz alta** (Piper, Kokoro ou sem áudio) e o que a
+edição de estudo, Markdown, resumo, só áudio), **PDF, Markdown ou e-book (EPUB)**, se deve **ler em voz alta** (Piper, Kokoro ou sem áudio) e o que a
 voz lê, e as **páginas**. O que você passar na linha de comando não é perguntado de novo; `-y` pula todas as perguntas.
+
+<p align="center"><img src="docs/screenshots/terminal.png" alt="O terminal pergunta o que você quer e depois trabalha" width="760"><br><sub>O terminal pergunta o que você quer e depois trabalha</sub></p>
 
 ```bash
 ./start.sh -y -t pt-br,fr --pages=1-5          # dois idiomas, páginas 1-5, sem perguntas
 ./start.sh --learn-language                     # edição de estudo: original + tradução
 ./start.sh --md                                 # Markdown em vez de PDF
+./start.sh --ebook                             # e-book EPUB
 ./start.sh --summary --backend ollama           # resumos por capítulo (precisa de um modelo de chat)
 ./start.sh --audio kokoro --audio-source both   # MP3 por capítulo: original e depois a tradução
 ./start.sh --audio piper --audio-only -y -t es  # só o áudio
@@ -218,7 +226,7 @@ Nada pesado fica na pasta do projeto: modelos e vozes são baixados uma vez, só
 
 - Precisa de **Python 3.10 – 3.13** (3.12 é a escolha mais segura para o PyTorch).
 - As fontes, o tratamento de UTF-8 e os motores de voz são multiplataforma por projeto (sem `ffmpeg`, sem pacotes do sistema).
-- No Windows, o pacote padrão do PyTorch no PyPI é só para CPU: use `install.bat gpu` para uma placa NVIDIA.
+- No Windows, o pacote padrão do PyTorch no PyPI é só para CPU: use `install.bat gpu` para uma placa NVIDIA (só `install.bat` também detecta a placa pelo `nvidia-smi`). Com um driver NVIDIA antigo, rode antes `set PAPERVOX_TORCH_INDEX=https://download.pytorch.org/whl/cu126`. Para conferir: `.venv\Scripts\python.exe -c "import torch; print(torch.cuda.is_available())"` deve mostrar `True`.
 - Se algo falhar no macOS ou no Windows, abra uma issue com o texto do erro.
 
 
@@ -229,7 +237,6 @@ Nada pesado fica na pasta do projeto: modelos e vozes são baixados uma vez, só
   `--page-adapt` diminui a fonte em vez disso.
 - O tradutor local trabalha frase a frase e pode escolher o sentido errado de uma palavra. Para textos com muito jargão, tente
   `--backend ollama` ou `--backend claude`. Sempre revise: é uma ajuda de estudo, não uma tradução juramentada.
-- Planejado: saída em **EPUB** para Kindle.
 
 
 ## IA neste projeto
@@ -245,7 +252,7 @@ O PaperVox é destinado **apenas ao estudo pessoal de artigos científicos**: le
 - **Permitido** somente com **autorização** de quem detém os direitos, para obras em **domínio público** ou com **licença que permita**
   tradução e adaptação (por exemplo Creative Commons BY ou BY-NC, respeitando as condições; a BY-ND não permite compartilhar adaptações).
   Acesso gratuito na internet não significa que a obra possa ser traduzida ou compartilhada livremente.
-- Não publique, compartilhe, distribua nem venda os PDFs, arquivos Markdown, resumos ou áudios gerados de obras que você não tem direito de usar.
+- Não publique, compartilhe, distribua nem venda os PDFs, arquivos Markdown, e-books (EPUB), resumos ou áudios gerados de obras que você não tem direito de usar.
 - Não é destinado a livros nem a outros tipos de obras.
 - **O autor não se responsabiliza pela forma como a ferramenta é usada.** O autor não hospeda, não fornece e não incentiva o uso de conteúdo
   protegido. Cada usuário responde pelo seu uso e pelas leis do seu país.

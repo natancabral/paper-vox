@@ -38,7 +38,7 @@ pdf/paper.pdf  ──►  output/paper - pt-br - 20261128-143015.pdf   (name - l
 
 ### Layout and font size: `--page-adapt`
 
-- **Default (no flag): the font size is always identical to the original** (good for Kindle and other readers), and so is the
+- **Default (no flag): the font size is always identical to the original** (good for e-readers), and so is the
   line spacing. The program measures how many lines the translation needs; if it needs more than the original, the blocks
   below it in the same column are **pushed down** (the gap between paragraphs shrinks first). Images, rules and boxes are
   barriers: text never crosses them. If the page still runs out of room, line spacing and gaps are tightened by the same
